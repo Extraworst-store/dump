@@ -916,19 +916,45 @@ local function isPickUpPrompt(prompt)
 		or string.find(actTxt, "hold", 1, true) ~= nil
 		or string.find(actTxt, "steal", 1, true) ~= nil
 		or string.find(actTxt, "grab", 1, true) ~= nil
+		or string.find(actTxt, "curi", 1, true) ~= nil
+		or string.find(actTxt, "ambil", 1, true) ~= nil
+		or string.find(actTxt, "pegang", 1, true) ~= nil
+end
+
+local function getPromptCFrame(prompt)
+	if not prompt or not prompt.Parent then return nil end
+	local p = prompt.Parent
+	if p:IsA("Attachment") then
+		return p.WorldCFrame
+	elseif p:IsA("BasePart") then
+		return p.CFrame
+	end
+	return findCFrame(p)
 end
 
 local function triggerPrompt(prompt)
 	if not prompt or not prompt.Parent then return false end
-	if type(fireproximityprompt) == "function" then
-		local ok = pcall(fireproximityprompt, prompt)
-		if ok then return true end
-	end
 	pcall(function()
-		prompt:InputHoldBegin()
-		task.wait((prompt.HoldDuration or 0) + 0.08)
-		prompt:InputHoldEnd()
+		prompt.RequiresLineOfSight = false
+		prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance or 10, 30)
 	end)
+	local holdSec = tonumber(prompt.HoldDuration) or 0
+	if type(fireproximityprompt) == "function" then
+		pcall(fireproximityprompt, prompt)
+		if holdSec > 0 then
+			task.wait(0.08)
+			if prompt.Parent and prompt.Enabled then
+				pcall(fireproximityprompt, prompt, holdSec + 0.1)
+			end
+		end
+	end
+	if prompt.Parent and prompt.Enabled then
+		pcall(function()
+			prompt:InputHoldBegin()
+			task.wait(holdSec + 0.15)
+			prompt:InputHoldEnd()
+		end)
+	end
 	return true
 end
 
@@ -1991,7 +2017,7 @@ local function openHub(licenseInfo)
 			if not act.autoSteal or not eggModel.Parent or not prompt.Parent then break end
 			waitIfRubberbandPaused()
 
-			local targetCf = findCFrame(eggModel)
+			local targetCf = getPromptCFrame(prompt) or findCFrame(eggModel)
 			if not targetCf then break end
 
 			local stopFn = function() return not act.autoSteal end
@@ -2004,10 +2030,30 @@ local function openHub(licenseInfo)
 				continue
 			end
 
-			task.wait(0.2)
-			pcall(function() prompt.MaxActivationDistance = 25 end)
-			triggerPrompt(prompt)
-			task.wait(0.25)
+			local function isPetGrabbed()
+				return (not prompt.Parent)
+					or (not prompt:IsDescendantOf(workspace))
+					or (not prompt.Enabled)
+					or (not eggModel.Parent)
+					or (plr.Character and eggModel:IsDescendantOf(plr.Character))
+			end
+
+			statusLbl.Text = "Grabbing " .. eggModel.Name .. "..."
+			for grabTry = 1, 4 do
+				if stopFn() or isPetGrabbed() then break end
+				local pCf = getPromptCFrame(prompt) or findCFrame(eggModel)
+				local hrpGrab = getHrp()
+				if hrpGrab and pCf then
+					hrpGrab.AssemblyLinearVelocity = Vector3.zero
+					if (hrpGrab.Position - pCf.Position).Magnitude > 8 then
+						hrpGrab.CFrame = CFrame.new(pCf.Position + Vector3.new(0, 2.5, 0))
+					end
+				end
+				task.wait(0.15)
+				triggerPrompt(prompt)
+				task.wait(0.2)
+			end
+			if stopFn() then break end
 
 			statusLbl.Text = "Steal • Direct TP ke SafeZone..."
 			local okBack = directTpAfterRespawn(safeCf, stopFn)
